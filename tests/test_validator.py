@@ -95,3 +95,25 @@ def test_missing_table_and_column_rejected(sample_schema):
     res_col = validate_sql("SELECT MissingCol FROM Artist", sample_schema)
     assert not res_col.is_valid
     assert any("MissingCol" in e for e in res_col.errors)
+
+
+def test_rejects_column_that_exists_only_on_another_table(sample_schema):
+    result = validate_sql("SELECT a.Name FROM Album AS a", sample_schema)
+    assert not result.is_valid
+    assert any("could not be resolved" in error.lower() for error in result.errors)
+
+
+def test_alias_and_cte_column_references_are_valid(sample_schema):
+    result = validate_sql(
+        "WITH artist_names AS (SELECT a.Name AS artist_name FROM Artist a) "
+        "SELECT n.artist_name FROM artist_names n",
+        sample_schema,
+    )
+    assert result.is_valid, result.errors
+
+
+def test_ambiguous_bare_column_on_join_is_rejected(sample_schema):
+    # Both tables have ArtistId, so an unqualified reference is ambiguous.
+    result = validate_sql("SELECT ArtistId FROM Artist JOIN Album ON Artist.ArtistId = Album.ArtistId", sample_schema)
+    assert not result.is_valid
+    assert any("ambiguous" in error.lower() for error in result.errors)

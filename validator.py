@@ -14,6 +14,9 @@ from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import OptimizeError
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
 from schema import DatabaseSchema
 
@@ -102,13 +105,10 @@ def validate_sql(
                 errors=[f"Forbidden SQL operation '{type(node).__name__}' detected; only SELECT is allowed."],
             )
 
-    # --- Best-effort table/column existence check ---
+    # --- Table/column existence and scope-aware binding ---
     valid_table_names = {t.lower() for t in schema.table_names()}
+    table_name_map = {t.lower(): t for t in schema.table_names()}
     cte_names = {cte.alias_or_name.lower() for cte in parsed.find_all(exp.CTE) if cte.alias_or_name}
-    valid_col_refs = schema.all_column_refs()  # "table.column" lowercase
-    all_col_names = {c.split(".")[1] for c in valid_col_refs}
-    alias_names = {a.alias.lower() for a in parsed.find_all(exp.Alias) if a.alias}
-
     for table_exp in parsed.find_all(exp.Table):
         tname = table_exp.name
         if not tname:
@@ -116,15 +116,49 @@ def validate_sql(
         if tname.lower() not in valid_table_names and tname.lower() not in cte_names:
             errors.append(f"Referenced table '{tname}' does not exist in the schema.")
 
-    # Column check is intentionally lenient: sqlglot can't always resolve which
-    # table a bare column belongs to without a full binder, so we only flag a
-    # column name that doesn't exist ANYWHERE in the schema (or as a query alias).
-    for col_exp in parsed.find_all(exp.Column):
-        col_name = col_exp.name
-        if not col_name or col_name == "*":
-            continue
-        if col_name.lower() not in all_col_names and col_name.lower() not in alias_names:
-            errors.append(f"Referenced column '{col_name}' does not exist in the schema.")
+    # SQLGlot's scope-aware qualifier resolves aliases, CTE output columns,
+    # qualified references, and ambiguous bare columns against this schema.
+    schema_mapping = {
+        table.name: {column.name: column.type for column in table.columns}
+        for table in schema.tables.values()
+    }
+    for scope in traverse_scope(parsed):
+        source_tables = [
+            source.name.lower()
+            for source in scope.sources.values()
+            if isinstance(source, exp.Table) and source.name.lower() in valid_table_names
+        ]
+        for column in scope.columns:
+            if column.table or not column.name or column.name == "*":
+                continue
+            matching_tables = [
+                table_name
+                for table_name in source_tables
+                if column.name.lower() in {
+                    c.name.lower() for c in schema.tables[table_name_map[table_name]].columns
+                }
+            ]
+            if len(matching_tables) > 1:
+                errors.append(
+                    f"Ambiguous column '{column.name}' is present in multiple source tables: "
+                    f"{', '.join(matching_tables)}. Qualify it with a table or alias."
+                )
+                break
+    try:
+        qualify(
+            parsed.copy(),
+            dialect=dialect,
+            schema=schema_mapping,
+            validate_qualify_columns=True,
+        )
+    except OptimizeError as exc:
+        original_name = next(
+            (column.name for column in parsed.find_all(exp.Column)
+             if column.name.lower() in str(exc).lower()),
+            None,
+        )
+        prefix = f"Referenced column '{original_name}' could not be resolved" if original_name else "Column reference could not be resolved"
+        errors.append(f"{prefix}: {exc}")
 
     if errors:
         return ValidationResult(is_valid=False, sql=sql, errors=errors, warnings=warnings)
