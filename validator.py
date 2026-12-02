@@ -1,14 +1,12 @@
 """
 FR-5: SQL validation.
 
-- Parse with sqlglot.
-- Reject anything that is not a single SELECT statement (this is THE safety
-  guardrail from G4 / NFR "Safety": no DML/DDL ever reaches the DB connection,
-  regardless of what the LLM returns).
+- Parse with sqlglot AST parser (not naive string/semicolon splitting).
+- Reject empty inputs, multi-statement inputs, and any AST node other than a
+  read-only SELECT (or set operation over SELECTs).
 - Enforce a row LIMIT if the query doesn't already have one.
 - Best-effort check that referenced tables/columns exist in the schema,
-  using sqlglot's own column/table resolution rather than a second LLM call
-  (free correctness check, no extra tokens/latency).
+  allowing CTE names and SELECT aliases.
 """
 from __future__ import annotations
 
@@ -19,11 +17,35 @@ from sqlglot import exp
 
 from schema import DatabaseSchema
 
-READ_ONLY_KEYWORDS_FORBIDDEN = {
-    "insert", "update", "delete", "drop", "alter", "create",
-    "truncate", "replace", "attach", "detach", "pragma", "vacuum",
-    "reindex", "grant", "revoke",
-}
+# AST node types that must NEVER appear anywhere in a read-only query.
+_FORBIDDEN_AST_NAMES = (
+    "Insert",
+    "Update",
+    "Delete",
+    "Drop",
+    "Alter",
+    "Create",
+    "TruncateTable",
+    "Merge",
+    "Command",
+    "Pragma",
+    "Attach",
+    "Detach",
+    "Set",
+    "Transaction",
+    "Commit",
+    "Rollback",
+    "Grant",
+    "Revoke",
+)
+FORBIDDEN_AST_TYPES = tuple(
+    cls for name in _FORBIDDEN_AST_NAMES if (cls := getattr(exp, name, None)) is not None
+)
+ALLOWED_ROOT_TYPES = tuple(
+    cls
+    for name in ("Select", "Union", "Intersect", "Except")
+    if (cls := getattr(exp, name, None)) is not None
+)
 
 
 @dataclass
@@ -32,15 +54,6 @@ class ValidationResult:
     sql: str  # possibly rewritten (e.g. LIMIT appended)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-
-
-def _looks_like_single_statement(sql: str) -> tuple[bool, str]:
-    """Reject stacked/multi-statements (a classic injection vector even for
-    'SELECT ...; DROP TABLE ...' style payloads)."""
-    stripped = sql.strip().rstrip(";")
-    if ";" in stripped:
-        return False, "Multiple SQL statements are not allowed."
-    return True, stripped
 
 
 def validate_sql(
@@ -52,31 +65,42 @@ def validate_sql(
     errors: list[str] = []
     warnings: list[str] = []
 
-    ok, cleaned_sql = _looks_like_single_statement(sql)
-    if not ok:
-        return ValidationResult(is_valid=False, sql=sql, errors=[cleaned_sql])
+    raw_sql = (sql or "").strip()
+    if not raw_sql:
+        return ValidationResult(is_valid=False, sql=sql, errors=["Empty SQL statement."])
 
-    # --- Keyword-level guard (belt-and-suspenders in case parsing fails open) ---
-    lowered = cleaned_sql.lower()
-    for kw in READ_ONLY_KEYWORDS_FORBIDDEN:
-        if f" {kw} " in f" {lowered} " or lowered.startswith(kw + " "):
-            return ValidationResult(
-                is_valid=False, sql=sql,
-                errors=[f"Forbidden keyword '{kw}' found; only SELECT statements are allowed."],
-            )
-
-    # --- Parse ---
+    # --- AST Parse & statement-count check (handles ';' inside string literals/comments) ---
     try:
-        parsed = sqlglot.parse_one(cleaned_sql, read=dialect)
+        statements = [stmt for stmt in sqlglot.parse(raw_sql, read=dialect) if stmt is not None]
     except Exception as e:
         return ValidationResult(is_valid=False, sql=sql, errors=[f"SQL parse error: {e}"])
 
-    # --- SELECT-only check (G4 / NFR Safety) ---
-    if not isinstance(parsed, exp.Select):
+    if not statements:
+        return ValidationResult(is_valid=False, sql=sql, errors=["Empty SQL statement."])
+    if len(statements) > 1:
         return ValidationResult(
-            is_valid=False, sql=sql,
+            is_valid=False,
+            sql=sql,
+            errors=["Multiple SQL statements are not allowed."],
+        )
+
+    parsed = statements[0]
+
+    # --- SELECT-only check (G4 / NFR Safety) ---
+    if not isinstance(parsed, ALLOWED_ROOT_TYPES):
+        return ValidationResult(
+            is_valid=False,
+            sql=sql,
             errors=[f"Only SELECT statements are permitted; got {type(parsed).__name__}."],
         )
+
+    for node in parsed.walk():
+        if isinstance(node, FORBIDDEN_AST_TYPES):
+            return ValidationResult(
+                is_valid=False,
+                sql=sql,
+                errors=[f"Forbidden SQL operation '{type(node).__name__}' detected; only SELECT is allowed."],
+            )
 
     # --- Best-effort table/column existence check ---
     valid_table_names = {t.lower() for t in schema.table_names()}
@@ -85,20 +109,19 @@ def validate_sql(
     all_col_names = {c.split(".")[1] for c in valid_col_refs}
     alias_names = {a.alias.lower() for a in parsed.find_all(exp.Alias) if a.alias}
 
-    referenced_tables = []
     for table_exp in parsed.find_all(exp.Table):
         tname = table_exp.name
-        referenced_tables.append(tname)
+        if not tname:
+            continue
         if tname.lower() not in valid_table_names and tname.lower() not in cte_names:
             errors.append(f"Referenced table '{tname}' does not exist in the schema.")
 
     # Column check is intentionally lenient: sqlglot can't always resolve which
     # table a bare column belongs to without a full binder, so we only flag a
-    # column name that doesn't exist ANYWHERE in the schema (catches typos/
-    # hallucinated columns without false-positiving on valid aliasing/joins).
+    # column name that doesn't exist ANYWHERE in the schema (or as a query alias).
     for col_exp in parsed.find_all(exp.Column):
         col_name = col_exp.name
-        if col_name == "*":
+        if not col_name or col_name == "*":
             continue
         if col_name.lower() not in all_col_names and col_name.lower() not in alias_names:
             errors.append(f"Referenced column '{col_name}' does not exist in the schema.")
@@ -107,7 +130,7 @@ def validate_sql(
         return ValidationResult(is_valid=False, sql=sql, errors=errors, warnings=warnings)
 
     # --- Enforce row limit (FR-5) ---
-    final_sql = cleaned_sql
+    final_sql = parsed.sql(dialect=dialect)
     if parsed.args.get("limit") is None:
         parsed.set("limit", exp.Limit(expression=exp.Literal.number(row_limit)))
         final_sql = parsed.sql(dialect=dialect)
@@ -123,6 +146,8 @@ if __name__ == "__main__":
 
     tests = [
         "SELECT * FROM Artist",
+        "SELECT ';' AS example;",
+        "SELECT 'delete drop insert' AS note FROM Artist;",
         "SELECT Name FROM Artist LIMIT 10",
         "DROP TABLE Artist",
         "SELECT * FROM Artist; DROP TABLE Artist;",
@@ -130,9 +155,6 @@ if __name__ == "__main__":
         "SELECT * FROM NotATable",
         "UPDATE Artist SET Name='x'",
     ]
-    for t in tests:
-        result = validate_sql(t, s, row_limit=100)
-        print(f"\nSQL: {t}")
-        print(f"  valid={result.is_valid} errors={result.errors} warnings={result.warnings}")
-        if result.is_valid:
-            print(f"  final_sql={result.sql}")
+    for q in tests:
+        res = validate_sql(q, s)
+        print(f"{q!r}\n  -> valid={res.is_valid}, sql={res.sql!r}, errors={res.errors}, warnings={res.warnings}")

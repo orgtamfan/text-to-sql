@@ -87,10 +87,11 @@ def extract_schema(db_path: str) -> DatabaseSchema:
 
         tables: dict[str, TableInfo] = {}
         for tname in table_names:
-            cur.execute(f'PRAGMA table_info("{tname}")')
+            quoted_tname = tname.replace('"', '""')
+            cur.execute(f'PRAGMA table_info("{quoted_tname}")')
             col_rows = cur.fetchall()  # cid, name, type, notnull, dflt_value, pk
 
-            cur.execute(f'PRAGMA foreign_key_list("{tname}")')
+            cur.execute(f'PRAGMA foreign_key_list("{quoted_tname}")')
             fk_rows = cur.fetchall()  # id, seq, table, from, to, on_update, on_delete, match
             fk_map = {row[3]: f"{row[2]}.{row[4]}" for row in fk_rows}
 
