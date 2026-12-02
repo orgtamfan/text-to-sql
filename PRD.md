@@ -6,7 +6,7 @@
 
 **Purpose:** Portfolio project demonstrating LLM orchestration, prompt engineering, evaluation methodology, and production-grade guardrails. Not a commercial product — success is measured by evaluation quality and engineering rigor, not user count.
 
-**Author:** [Your name]
+**Author:** Olan Siallagan
 **Status:** Draft
 **Target completion:** 4 weeks part-time
 
