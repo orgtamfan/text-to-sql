@@ -5,3 +5,4 @@ __pycache__/
 logs/*.jsonl
 eval/*.jsonl
 eval/spider/
+eval/spider.zip
