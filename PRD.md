@@ -7,7 +7,7 @@
 **Purpose:** Portfolio project demonstrating LLM orchestration, prompt engineering, evaluation methodology, and production-grade guardrails. Not a commercial product — success is measured by evaluation quality and engineering rigor, not user count.
 
 **Author:** Olan Siallagan
-**Status:** Draft
+**Status:** In progress
 **Target completion:** 4 weeks part-time
 
 ---
@@ -75,7 +75,6 @@ This project builds a text-to-SQL agent that addresses these problems and **prov
 - BIRD benchmark
 - PostgreSQL / Docker deployment
 - Cost & latency tracking
-- Local model support via Ollama
 
 ---
 
@@ -164,7 +163,7 @@ User question
 
 | Layer | Choice |
 |---|---|
-| Language | Python 3.11+ |
+| Language | Python 3.10+ (tested on Python 3.10.11) |
 | LLM | OpenAI API (or Ollama: Llama 3.1 / Qwen2.5-Coder) |
 | DB | SQLite (v1); PostgreSQL (stretch) |
 | SQL parsing | `sqlglot` |
@@ -192,6 +191,8 @@ User question
 | C4: + self-correction | C3 + retry loop |
 
 **Deliverable:** Results table in README + failure analysis categorizing the remaining errors (wrong joins, ambiguous columns, aggregation mistakes, schema-linking errors).
+
+**Implementation status:** `evaluate.py` supports Spider's `question` / `query` / `db_id` records, per-database SQLite execution, and a separate `train_spider.json` few-shot source. The runner emits a reproducible structural failure category report. Spider data and actual model benchmark results are not bundled or reported yet; see `TASKS.md` for the remaining run and analysis work.
 
 ---
 

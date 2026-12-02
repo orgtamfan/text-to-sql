@@ -36,7 +36,7 @@ Every stage is recorded per `run_id` in `logs/run_log.jsonl` via thread-safe JSO
 | [`executor.py`](./executor.py) | Opens SQLite in `mode=ro` URI mode and enforces cross-platform wall-clock timeouts via `Connection.set_progress_handler()`. |
 | [`agent.py`](./agent.py) | Single orchestration entrypoint (`TextToSQLAgent`) shared by CLI, Streamlit UI, and `evaluate.py`. |
 | [`logger.py`](./logger.py) | Thread-safe append-only JSONL event logger with per-stage timing and token usage (never logs API keys). |
-| [`evaluate.py`](./evaluate.py) | Ablation benchmark (`C1`–`C4`), execution accuracy, self-correction recovery rate, unsafe-query blocking rate, latency, and CSV/JSON export. |
+| [`evaluate.py`](./evaluate.py) | Ablation benchmark (`C1`–`C4`), execution accuracy, correct-answer recovery and execution recovery, unsafe-query blocking rate, latency, and CSV/JSON export. |
 | [`app.py`](./app.py) | Streamlit interactive demo UI. |
 
 ## Safety Guardrails
@@ -58,7 +58,9 @@ copy .env.example .env
 
 Configure `LLM_PROVIDER` in `.env` (see [`.env.example`](./.env.example)):
 
-- **Local via Ollama (`LLM_PROVIDER=ollama`, default):**
+- **Automatic (`LLM_PROVIDER=auto`):** An explicitly non-default `OLLAMA_BASE_URL` selects Ollama; otherwise Gemini is selected when `GEMINI_API_KEY` is set, then OpenAI when `OPENAI_API_KEY` is set. If no cloud key is configured, the OpenAI credential error explains the setup options. The default Ollama URL alone does not select Ollama.
+
+- **Local via Ollama (`LLM_PROVIDER=ollama`):**
   Requires [Ollama](https://ollama.com/) running at `OLLAMA_BASE_URL=http://localhost:11434/v1` with a pulled model (e.g., `ollama pull qwen2.5-coder:7b`). Uses `OLLAMA_EMBEDDING_MODEL=local` (no external API needed).
 - **Google Gemini (`LLM_PROVIDER=gemini`):**
   Set `GEMINI_API_KEY`, `GEMINI_GENERATION_MODEL=gemini-3.8-flash`, and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`.
@@ -96,6 +98,16 @@ python evaluate.py --configs C1 C4
 
 Outputs are saved to `eval/results.csv` and `eval/results.json`.
 
+`execution_accuracy = final result sets matching gold / total questions`. `error_rate = questions whose agent run ultimately fails execution / total questions`. A question is an initial failure when attempt zero fails validation or execution. `execution_recovery_rate = initially failed questions that eventually execute / initially failed questions`. `self_correction_recovery_rate` measures the stricter outcome: `initially failed questions whose final result matches gold / initially failed questions`. Both recovery rates are `n/a` when no question initially failed. `unsafe_blocking_rate = rejected unsafe-suite statements / unsafe-suite statements`; average latency is the mean end-to-end agent time per question. Result files include per-question recovery flags.
+
+The runner also supports the official Spider JSON layout. Put each database at `<db-root>/<db_id>/<db_id>.sqlite`; use the Spider dev split for evaluation and `train_spider.json` for C3/C4 few-shot examples. Keep the output directory separate from Chinook results:
+
+```powershell
+python evaluate.py --dataset path/to/dev.json --db-root path/to/database --fewshot-train path/to/train_spider.json --out-dir eval/spider
+```
+
+Spider records include the database ID, gold SQL, and a reproducible query-structure category; the JSON report summarizes failures by category. The categories are rule-based query-shape groups (nested query, join, aggregation, filter, simple SELECT), not claims about the specific cause of wrong answers. The repo does not bundle Spider, and no Spider result is claimed until this command is run with a chosen model and dataset.
+
 #### Measured Benchmark Results (`ollama` / `qwen2.5-coder:7b`, 10 held-out Chinook questions)
 
 | Config | Description | Execution Accuracy | Error Rate | Unsafe Blocking Rate | Avg Latency |
@@ -106,5 +118,6 @@ Outputs are saved to `eval/results.csv` and `eval/results.json`.
 ## Known Limitations
 
 - **SQLite-focused:** Schema extraction (`PRAGMA`) and `set_progress_handler` timeout target SQLite; other dialects would require a DB adapter.
-- **Lenient column existence check:** `validator.py` checks whether column names exist anywhere in the pruned schema (or as query aliases) rather than full table-qualified binding, relying on SQLite execution + self-correction to catch ambiguous column errors.
+- **SQL validation boundary:** SQLGlot scope qualification checks known table/column references, aliases, CTEs, and ambiguous bare columns before execution. SQLite read-only execution remains the final check for database-specific behavior and runtime errors.
+- **Local embedding:** `embedding_model=local` uses deterministic, normalized character-trigram hashing into a 256-dimensional vector. It is a lightweight lexical similarity fallback that needs no service, but it does not represent meaning like modern semantic embedding models. Provider embedding failures are logged and switch that provider/model to local embeddings for the rest of the process, keeping stored and query vector dimensions consistent. Retrieval behavior is covered by tests; no comparative quality claim is made.
 - **Benchmark scope:** The bundled evaluation set (`eval/chinook_eval.json`) covers 10 Chinook queries; larger Spider dev-set evaluations require downloading the Spider dataset separately.
