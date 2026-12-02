@@ -5,14 +5,13 @@ self-correction).
 Sends pruned schema + few-shot examples + question to the LLM and returns a
 single SQL statement. Kept deliberately dumb: this module has no retry logic
 or validation of its own -- that's agent.py's job (FR-7) and validator.py's
-job (FR-5), respectively. generator.py's only responsibility is prompt
-construction and response parsing.
+job (FR-5), respectively.
 """
 from __future__ import annotations
 
 import re
 
-from llm_client import chat_complete
+from llm_client import LLMResponse, chat_complete, chat_complete_detailed
 
 _SYSTEM_PROMPT = """You are an expert SQL analyst. Given a database schema and a \
 question, write a single SQLite SELECT statement that answers the question.
@@ -34,14 +33,60 @@ def _strip_code_fences(text: str) -> str:
     return text
 
 
-def generate_sql(question: str, schema_prompt: str, few_shot_block: str = "") -> str:
-    """FR-4: first-pass generation."""
+def _build_initial_prompt(question: str, schema_prompt: str, few_shot_block: str = "") -> str:
     user_parts = [f"Schema:\n{schema_prompt}"]
     if few_shot_block:
         user_parts.append(f"Examples:\n{few_shot_block}")
     user_parts.append(f"Question: {question}\n\nSQL:")
-    user_prompt = "\n\n".join(user_parts)
+    return "\n\n".join(user_parts)
 
+
+def _build_retry_prompt(
+    question: str,
+    schema_prompt: str,
+    previous_sql: str,
+    error_message: str,
+    few_shot_block: str = "",
+) -> str:
+    user_parts = [f"Schema:\n{schema_prompt}"]
+    if few_shot_block:
+        user_parts.append(f"Examples:\n{few_shot_block}")
+    user_parts.append(
+        f"Question: {question}\n\n"
+        f"Your previous SQL attempt failed:\n{previous_sql}\n\n"
+        f"Error:\n{error_message}\n\n"
+        f"Write a corrected SELECT statement that fixes this error. SQL:"
+    )
+    return "\n\n".join(user_parts)
+
+
+def generate_sql_detailed(
+    question: str,
+    schema_prompt: str,
+    few_shot_block: str = "",
+) -> tuple[str, LLMResponse]:
+    user_prompt = _build_initial_prompt(question, schema_prompt, few_shot_block)
+    resp = chat_complete_detailed(_SYSTEM_PROMPT, user_prompt)
+    return _strip_code_fences(resp.text), resp
+
+
+def regenerate_sql_with_error_detailed(
+    question: str,
+    schema_prompt: str,
+    previous_sql: str,
+    error_message: str,
+    few_shot_block: str = "",
+) -> tuple[str, LLMResponse]:
+    user_prompt = _build_retry_prompt(
+        question, schema_prompt, previous_sql, error_message, few_shot_block
+    )
+    resp = chat_complete_detailed(_SYSTEM_PROMPT, user_prompt)
+    return _strip_code_fences(resp.text), resp
+
+
+def generate_sql(question: str, schema_prompt: str, few_shot_block: str = "") -> str:
+    """FR-4: first-pass generation."""
+    user_prompt = _build_initial_prompt(question, schema_prompt, few_shot_block)
     raw = chat_complete(_SYSTEM_PROMPT, user_prompt)
     return _strip_code_fences(raw)
 
@@ -53,19 +98,9 @@ def regenerate_sql_with_error(
     error_message: str,
     few_shot_block: str = "",
 ) -> str:
-    """FR-7: self-correction re-prompt. Includes the failed SQL and the exact
-    error (from validator.py or executor.py) so the model can target the fix
-    rather than regenerating blind."""
-    user_parts = [f"Schema:\n{schema_prompt}"]
-    if few_shot_block:
-        user_parts.append(f"Examples:\n{few_shot_block}")
-    user_parts.append(
-        f"Question: {question}\n\n"
-        f"Your previous SQL attempt failed:\n{previous_sql}\n\n"
-        f"Error:\n{error_message}\n\n"
-        f"Write a corrected SELECT statement that fixes this error. SQL:"
+    """FR-7: self-correction re-prompt."""
+    user_prompt = _build_retry_prompt(
+        question, schema_prompt, previous_sql, error_message, few_shot_block
     )
-    user_prompt = "\n\n".join(user_parts)
-
     raw = chat_complete(_SYSTEM_PROMPT, user_prompt)
     return _strip_code_fences(raw)
