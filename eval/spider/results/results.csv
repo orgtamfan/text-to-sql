@@ -1,0 +1,5 @@
+config_name,total_questions,correct_count,execution_accuracy,error_count,error_rate,initially_failed,execution_recovered_count,correct_recovered_count,execution_recovery_rate,self_correction_recovery_rate,avg_latency_ms,unsafe_blocked,unsafe_total,unsafe_blocking_rate
+C1,1034,755,0.7302,47,0.0455,47,0,0,0.0,0.0,575.34,200,200,1.0
+C2,1034,767,0.7418,32,0.0309,32,0,0,0.0,0.0,841.17,200,200,1.0
+C3,1034,737,0.7128,82,0.0793,82,0,0,0.0,0.0,1074.09,200,200,1.0
+C4,1034,760,0.735,53,0.0513,81,28,23,0.3457,0.284,940.6,200,200,1.0

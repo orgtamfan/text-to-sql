@@ -192,7 +192,7 @@ User question
 
 **Deliverable:** Results table in README + failure analysis categorizing the remaining errors (wrong joins, ambiguous columns, aggregation mistakes, schema-linking errors).
 
-**Implementation status:** `evaluate.py` supports Spider's `question` / `query` / `db_id` records, per-database SQLite execution, and a separate `train_spider.json` few-shot source. The runner emits a reproducible structural failure category report. Spider data and actual model benchmark results are not bundled or reported yet; see `TASKS.md` for the remaining run and analysis work.
+**Implementation status:** `evaluate.py` supports Spider's `question` / `query` / `db_id` records, per-database SQLite execution, and a separate `train_spider.json` few-shot source. The full 1,034-question dev split has been run with C1–C4 using Ollama `qwen2.5-coder:7b`; results and heuristic query-shape failure summaries are reported in README. The Spider archive is not committed. C2 reached 74.2% execution accuracy against the 73.0% C1 baseline, so the PRD's +15 percentage-point improvement target remains unmet.
 
 ---
 

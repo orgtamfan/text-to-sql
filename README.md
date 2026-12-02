@@ -106,7 +106,30 @@ The runner also supports the official Spider JSON layout. Put each database at `
 python evaluate.py --dataset path/to/dev.json --db-root path/to/database --fewshot-train path/to/train_spider.json --out-dir eval/spider
 ```
 
-Spider records include the database ID, gold SQL, and a reproducible query-structure category; the JSON report summarizes failures by category. The categories are rule-based query-shape groups (nested query, join, aggregation, filter, simple SELECT), not claims about the specific cause of wrong answers. The repo does not bundle Spider, and no Spider result is claimed until this command is run with a chosen model and dataset.
+The runner records each result and summarizes failures by query shape. Those categories (nested query, join, aggregation, filter, simple SELECT) are rule-based groups, not claims about the cause of each wrong answer.
+
+#### Measured Spider dev results
+
+| Run details | Value |
+| --- | --- |
+| Dataset | Spider v1.0 dev split, 1,034 questions; [downloaded archive revision](https://huggingface.co/datasets/xlangai/spider/tree/6232cc3fad6d54c62b3ba23a364083a98ff36a17) |
+| Run date / archive checksum | 2026-12-02 / SHA-256 `5ddff97bb1d421282c593e8d30ce0ce107270f4dd4a21d60eba4bf287d5956b1` |
+| Few-shot source | Spider train split, 7,000 examples (`train_spider.json`) |
+| Provider / generation model | Ollama / `qwen2.5-coder:7b` |
+| Embeddings | Local character-trigram hashing |
+| Runtime | Windows, Python 3.10.11 |
+| Unsafe-query suite | 200/200 blocked across 20 dev databases |
+
+| Config | Execution accuracy | Execution errors | Avg latency | Recovery rate (correct / execution) |
+| --- | ---: | ---: | ---: | ---: |
+| C1 | 73.0% (755/1,034) | 4.5% | 575 ms | 0.0% / 0.0% |
+| C2 | 74.2% (767/1,034) | 3.1% | 841 ms | 0.0% / 0.0% |
+| C3 | 71.3% (737/1,034) | 7.9% | 1,074 ms | 0.0% / 0.0% |
+| C4 | 73.5% (760/1,034) | 5.1% | 941 ms | 28.4% (23/81) / 34.6% (28/81) |
+
+Recovery denominators are the questions whose first attempt failed (81 for C4). The C2 gain over C1 was 1.2 percentage points; C3 was lower than C2, and C4 recovered some first-attempt failures but finished below C2 accuracy. This single local-model run does not meet the PRD's +15 point improvement target over baseline.
+
+Across all four configurations, the largest failed-answer group was joins (443 failures across 1,324 evaluated join questions), followed by nested queries (243/636), aggregations (227/1,168), filters (141/520), and simple SELECTs (63/488). These counts use the runner's heuristic SQL-shape categories and aggregate question/config pairs. Per-question outputs and summary metrics are in [`eval/spider/results/results.json`](./eval/spider/results/results.json); the aggregate CSV is [`eval/spider/results/results.csv`](./eval/spider/results/results.csv). Spider source files and database binaries are not committed.
 
 #### Measured Benchmark Results (`ollama` / `qwen2.5-coder:7b`, 10 held-out Chinook questions)
 

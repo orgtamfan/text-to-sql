@@ -1,23 +1,24 @@
 # Project status and remaining work
 
-## Implemented
+## Implemented and measured
 
 - [x] Core SQLite text-to-SQL agent, provider configuration, retry loop, and JSONL logging.
 - [x] Schema pruning with foreign-key bridge expansion and few-shot retrieval.
 - [x] SQLGlot AST safety checks plus scope-aware table/column validation.
-- [x] Read-only SQLite execution with query timeout.
+- [x] Read-only SQLite execution with query timeout and replacement decoding for invalid UTF-8 text.
 - [x] Streamlit demo (`app.py`).
 - [x] Chinook evaluation pipeline and recorded 10-question results (`eval/results.json`, `eval/results.csv`).
-- [x] Spider-format evaluation runner with per-question database selection, separate train-split few-shot loading, and query-structure failure summaries.
+- [x] Spider-format evaluation runner with per-question database selection, separate train-split few-shot loading, and query-shape failure summaries.
+- [x] Spider v1.0 dev benchmark completed for C1–C4 (1,034 questions); results and environment are documented in README and saved under `eval/spider/results/`.
 - [x] Execution recovery and correct-answer recovery reported as separate metrics.
 - [x] Pinned Python dependencies in `requirements.txt`.
+- [x] Automated test suite after implementation changes (`47 passed`).
 
-## Remaining before claiming Spider benchmark results
+## Remaining research work
 
-- [ ] Download Spider's dev split and database archive separately.
-- [ ] Run C1, C2, C3, and C4 against Spider dev using `train_spider.json` only for few-shot examples.
-- [ ] Review the generated category summaries and add an interpretation of the main failure modes to README.
-- [ ] Record model/provider, exact dataset version and sample count, machine/runtime environment, and resulting metrics in README.
-- [x] Run the complete automated test suite after implementation changes (`45 passed`).
+- [ ] Improve C3/C4 results; in this run few-shot retrieval did not outperform C2.
+- [ ] Investigate the join and nested-query failure groups using individual per-question traces.
+- [ ] Meet or revise the PRD target of at least a 15-point improvement over C1; the measured best configuration was C2 at 74.2% versus C1 at 73.0%.
+- [ ] Repeat the benchmark with another provider/model before making broader quality claims.
 
-The repo does not include Spider data or claim Spider scores. Chinook results are reported separately and cover 10 held-out questions.
+Spider archives and database files are downloaded locally but are not committed. Chinook and Spider results remain reported separately.
