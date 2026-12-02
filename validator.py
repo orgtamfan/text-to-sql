@@ -80,14 +80,16 @@ def validate_sql(
 
     # --- Best-effort table/column existence check ---
     valid_table_names = {t.lower() for t in schema.table_names()}
+    cte_names = {cte.alias_or_name.lower() for cte in parsed.find_all(exp.CTE) if cte.alias_or_name}
     valid_col_refs = schema.all_column_refs()  # "table.column" lowercase
     all_col_names = {c.split(".")[1] for c in valid_col_refs}
+    alias_names = {a.alias.lower() for a in parsed.find_all(exp.Alias) if a.alias}
 
     referenced_tables = []
     for table_exp in parsed.find_all(exp.Table):
         tname = table_exp.name
         referenced_tables.append(tname)
-        if tname.lower() not in valid_table_names:
+        if tname.lower() not in valid_table_names and tname.lower() not in cte_names:
             errors.append(f"Referenced table '{tname}' does not exist in the schema.")
 
     # Column check is intentionally lenient: sqlglot can't always resolve which
@@ -98,7 +100,7 @@ def validate_sql(
         col_name = col_exp.name
         if col_name == "*":
             continue
-        if col_name.lower() not in all_col_names:
+        if col_name.lower() not in all_col_names and col_name.lower() not in alias_names:
             errors.append(f"Referenced column '{col_name}' does not exist in the schema.")
 
     if errors:
