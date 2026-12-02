@@ -1,7 +1,9 @@
-openai>=1.40.0
-sqlglot>=25.0.0
-streamlit>=1.37.0
-numpy>=1.26.0
-python-dotenv>=1.0.0
-requests>=2.32.0
-tqdm>=4.66.0
+# Python >=3.10 recommended (tested on Python 3.10.11)
+openai==3.62.0
+google-genai==2.33.0
+sqlglot==30.36.0
+streamlit==1.65.0
+numpy==2.2.6
+python-dotenv==1.2.4
+tqdm==4.70.1
+pytest==9.2.0
