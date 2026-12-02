@@ -100,3 +100,28 @@ def test_few_shot_store_top_k_with_local_embeddings(monkeypatch):
     top = store.top_k("Count all artists", k=1)
     assert len(top) == 1
     assert "Artist" in top[0].sql
+
+
+def test_few_shot_retrieval_with_character_trigram_embeddings(monkeypatch):
+    from llm_client import _local_embed
+
+    monkeypatch.setattr(retriever, "embed", _local_embed)
+    store = FewShotStore([
+        FewShotExample("How many artists are there?", "SELECT COUNT(*) FROM Artist"),
+        FewShotExample("What is the invoice revenue?", "SELECT SUM(Total) FROM Invoice"),
+    ])
+    assert store.top_k("How many artists are there?", k=1)[0].sql.endswith("Artist")
+
+
+def test_embedding_failure_is_logged_and_fallback_stays_dimensionally_consistent(monkeypatch, caplog):
+    import llm_client
+
+    monkeypatch.setattr(llm_client, "_active_provider", lambda: "openai")
+    monkeypatch.setattr(llm_client, "_openai_client", lambda *args: (_ for _ in ()).throw(RuntimeError("offline")))
+    monkeypatch.setattr(llm_client, "_LOCAL_EMBED_FALLBACKS", set())
+
+    first = llm_client.embed(["artist name"], model="test-model")
+    second = llm_client.embed(["album title"], model="test-model")
+
+    assert len(first[0]) == len(second[0]) == 256
+    assert "falling back to local trigram embeddings" in caplog.text

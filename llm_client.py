@@ -8,12 +8,16 @@ Provider selection and model validation live in config.py (`CONFIG.llm_provider`
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import os
 from dataclasses import dataclass
 from functools import lru_cache
 
 from config import CONFIG, ConfigValidationError, validate_config
+
+logger = logging.getLogger(__name__)
+_LOCAL_EMBED_FALLBACKS: set[tuple[str, str]] = set()
 
 
 class LLMNotConfiguredError(ConfigValidationError):
@@ -159,24 +163,47 @@ def embed(texts: list[str], model: str | None = None) -> list[list[float]]:
         return _local_embed(texts)
 
     provider = _active_provider()
+    fallback_key = (provider, target_model)
+    if fallback_key in _LOCAL_EMBED_FALLBACKS:
+        return _local_embed(texts)
+
     if provider == "gemini":
-        api_key = os.getenv("GEMINI_API_KEY", "")
-        resp = _gemini_client(api_key).models.embed_content(
-            model=target_model,
-            contents=texts,
-        )
-        return [e.values for e in resp.embeddings]
+        try:
+            api_key = os.getenv("GEMINI_API_KEY", "")
+            vectors = []
+            for start in range(0, len(texts), 100):
+                resp = _gemini_client(api_key).models.embed_content(
+                    model=target_model,
+                    contents=texts[start : start + 100],
+                )
+                vectors.extend(e.values for e in resp.embeddings)
+            return vectors
+        except Exception as exc:
+            _LOCAL_EMBED_FALLBACKS.add(fallback_key)
+            logger.warning("Gemini embedding failed for model '%s'; falling back to local trigram embeddings: %s", target_model, exc)
+            return _local_embed(texts)
 
     if provider == "ollama":
         try:
-            resp = _openai_client(CONFIG.ollama_base_url, "ollama").embeddings.create(
-                model=target_model, input=texts
-            )
-            return [d.embedding for d in resp.data]
-        except Exception:
+            vectors = []
+            client = _openai_client(CONFIG.ollama_base_url, "ollama")
+            for start in range(0, len(texts), 100):
+                resp = client.embeddings.create(model=target_model, input=texts[start : start + 100])
+                vectors.extend(d.embedding for d in resp.data)
+            return vectors
+        except Exception as exc:
+            _LOCAL_EMBED_FALLBACKS.add(fallback_key)
+            logger.warning("Ollama embedding failed for model '%s'; falling back to local trigram embeddings: %s", target_model, exc)
             return _local_embed(texts)
 
-    resp = _openai_client(None, os.getenv("OPENAI_API_KEY", "")).embeddings.create(
-        model=target_model, input=texts
-    )
-    return [d.embedding for d in resp.data]
+    try:
+        vectors = []
+        client = _openai_client(None, os.getenv("OPENAI_API_KEY", ""))
+        for start in range(0, len(texts), 100):
+            resp = client.embeddings.create(model=target_model, input=texts[start : start + 100])
+            vectors.extend(d.embedding for d in resp.data)
+        return vectors
+    except Exception as exc:
+        _LOCAL_EMBED_FALLBACKS.add(fallback_key)
+        logger.warning("OpenAI embedding failed for model '%s'; falling back to local trigram embeddings: %s", target_model, exc)
+        return _local_embed(texts)
