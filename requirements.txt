@@ -1,0 +1,7 @@
+openai>=1.40.0
+sqlglot>=25.0.0
+streamlit>=1.37.0
+numpy>=1.26.0
+python-dotenv>=1.0.0
+requests>=2.32.0
+tqdm>=4.66.0

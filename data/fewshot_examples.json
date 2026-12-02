@@ -1,0 +1,34 @@
+[
+  {
+    "question": "How many artists are there?",
+    "sql": "SELECT COUNT(*) FROM Artist;"
+  },
+  {
+    "question": "List the top 5 customers by total amount spent.",
+    "sql": "SELECT c.FirstName, c.LastName, SUM(i.Total) AS TotalSpent FROM Customer c JOIN Invoice i ON c.CustomerId = i.CustomerId GROUP BY c.CustomerId ORDER BY TotalSpent DESC LIMIT 5;"
+  },
+  {
+    "question": "What are the names of all albums by the artist AC/DC?",
+    "sql": "SELECT al.Title FROM Album al JOIN Artist ar ON al.ArtistId = ar.ArtistId WHERE ar.Name = 'AC/DC';"
+  },
+  {
+    "question": "How many tracks are in each genre?",
+    "sql": "SELECT g.Name, COUNT(t.TrackId) AS TrackCount FROM Genre g JOIN Track t ON g.GenreId = t.GenreId GROUP BY g.Name ORDER BY TrackCount DESC;"
+  },
+  {
+    "question": "Which employee has the most customers assigned to them?",
+    "sql": "SELECT e.FirstName, e.LastName, COUNT(c.CustomerId) AS NumCustomers FROM Employee e JOIN Customer c ON e.EmployeeId = c.SupportRepId GROUP BY e.EmployeeId ORDER BY NumCustomers DESC LIMIT 1;"
+  },
+  {
+    "question": "What is the total revenue from invoices in the USA?",
+    "sql": "SELECT SUM(Total) FROM Invoice WHERE BillingCountry = 'USA';"
+  },
+  {
+    "question": "List all playlists and the number of tracks in each.",
+    "sql": "SELECT p.Name, COUNT(pt.TrackId) AS NumTracks FROM Playlist p JOIN PlaylistTrack pt ON p.PlaylistId = pt.PlaylistId GROUP BY p.PlaylistId ORDER BY NumTracks DESC;"
+  },
+  {
+    "question": "Find the longest track by duration in milliseconds.",
+    "sql": "SELECT Name, Milliseconds FROM Track ORDER BY Milliseconds DESC LIMIT 1;"
+  }
+]
