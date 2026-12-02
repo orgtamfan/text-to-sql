@@ -3,11 +3,12 @@ import pytest
 from config import Config, ConfigValidationError, resolve_provider, validate_config
 
 
-def test_resolve_provider_auto_priority(monkeypatch):
+def test_resolve_provider_auto_ignores_default_ollama_url(monkeypatch):
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
     assert resolve_provider() == "openai"
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
@@ -16,8 +17,18 @@ def test_resolve_provider_auto_priority(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "gem-test")
     assert resolve_provider() == "gemini"
 
-    monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://gpu-box:11434/v1")
     assert resolve_provider() == "ollama"
+
+
+def test_resolve_provider_auto_prefers_gemini_then_openai(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "auto")
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    assert resolve_provider() == "openai"
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-test")
+    assert resolve_provider() == "gemini"
 
 
 def test_validate_config_rejects_mismatched_models(monkeypatch):

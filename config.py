@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 load_dotenv(override=False)
 
 SUPPORTED_PROVIDERS = ("ollama", "gemini", "openai")
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
 PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
     "openai": {
@@ -39,16 +40,18 @@ class ConfigValidationError(RuntimeError):
 
 
 def resolve_provider(raw_provider: str | None = None) -> str:
-    """Resolve the active LLM provider from LLM_PROVIDER or configured credentials."""
+    """Resolve provider; auto prefers explicit Ollama URL, Gemini key, then OpenAI key."""
     provider = (raw_provider if raw_provider is not None else os.getenv("LLM_PROVIDER", "auto")).strip().lower()
     if provider and provider != "auto":
         return provider
-    if os.getenv("OLLAMA_BASE_URL"):
+    ollama_url = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/").lower()
+    if ollama_url and ollama_url != DEFAULT_OLLAMA_BASE_URL.rstrip("/"):
         return "ollama"
     if os.getenv("GEMINI_API_KEY"):
         return "gemini"
     if os.getenv("OPENAI_API_KEY"):
         return "openai"
+    # Retain a useful default provider so validate_config can emit its key setup hint.
     return "openai"
 
 
@@ -97,7 +100,7 @@ class Config:
             llm_provider=provider,
             generation_model=gen_model,
             embedding_model=emb_model,
-            ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").strip(),
+            ollama_base_url=os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).strip(),
             temperature=float(os.getenv("TEMPERATURE", "0.0")),
             db_path=os.getenv("DB_PATH", "data/chinook.sqlite"),
             fewshot_store_path=os.getenv("FEWSHOT_STORE_PATH", "data/fewshot_examples.json"),
@@ -143,7 +146,8 @@ def validate_config(cfg: Config | None = None, require_credentials: bool = True)
             )
         if require_credentials and not os.getenv("OPENAI_API_KEY"):
             raise ConfigValidationError(
-                "OPENAI_API_KEY is not set for LLM_PROVIDER=openai. Copy .env.example to .env and set OPENAI_API_KEY."
+                "OPENAI_API_KEY is not set for LLM_PROVIDER=openai. Set OPENAI_API_KEY, switch to "
+                "LLM_PROVIDER=gemini and set GEMINI_API_KEY, or use LLM_PROVIDER=ollama with a running server."
             )
     elif provider == "gemini":
         if gen_lower.startswith(("gpt-", "o1-", "o3-", "o4-")):
