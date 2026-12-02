@@ -205,6 +205,8 @@ User question
 | 3 | Eval harness on Spider; results table across C1–C4 |
 | 4 | Streamlit UI, README, failure analysis, demo GIF |
 
+**Milestone status:** Deliverables for milestones 1–4 are implemented, including the milestone 4 demo GIF at `docs/demo.gif`. The project remains in progress because the Spider execution-accuracy target of +15 percentage points over C1 has not been met (best measured gain: +1.2 points).
+
 ---
 
 ## 13. Risks & Mitigations

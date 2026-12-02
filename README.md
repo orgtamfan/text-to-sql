@@ -82,6 +82,8 @@ python agent.py "What are the top 5 best-selling genres by total quantity of tra
 streamlit run app.py
 ```
 
+![Text-to-SQL Agent demo](./docs/demo.gif)
+
 ### 3. Automated Tests
 
 ```powershell
