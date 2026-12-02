@@ -37,6 +37,17 @@ def test_execute_surfaces_sqlite_error(temp_db):
     assert "no such column" in res.error.lower()
 
 
+def test_execute_decodes_invalid_utf8_text_with_replacement(temp_db):
+    conn = sqlite3.connect(temp_db)
+    conn.execute("INSERT INTO Items (Id, Name) VALUES (3, CAST(? AS TEXT))", (b"bad\xfftext",))
+    conn.commit()
+    conn.close()
+
+    res = execute_sql("SELECT Name FROM Items WHERE Id = 3", temp_db, timeout_seconds=5)
+    assert res.success
+    assert res.rows == [("bad\ufffdtext",)]
+
+
 def test_execute_timeout_aborts_long_query(temp_db):
     heavy = (
         "WITH RECURSIVE cnt(x) AS ("

@@ -40,7 +40,12 @@ def _read_only_connection(db_path: str) -> sqlite3.Connection:
     if not resolved.exists():
         raise sqlite3.OperationalError(f"Database file not found: {db_path}")
     uri = f"{resolved.as_uri()}?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+    conn = sqlite3.connect(uri, uri=True)
+    # Spider includes a few TEXT values with invalid UTF-8 bytes. Preserve
+    # valid text and replace only undecodable sequences so those rows remain
+    # comparable between generated and gold query results.
+    conn.text_factory = lambda value: value.decode("utf-8", errors="replace")
+    return conn
 
 
 def execute_sql(sql: str, db_path: str, timeout_seconds: float = 10) -> ExecutionResult:
