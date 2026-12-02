@@ -135,8 +135,8 @@ Across all four configurations, the largest failed-answer group was joins (443 f
 
 | Config | Description | Execution Accuracy | Error Rate | Unsafe Blocking Rate | Avg Latency |
 | --- | --- | --- | --- | --- | --- |
-| `C1` | Baseline (full schema, no few-shot, 0 retries) | 90.0% (9/10) | 10.0% | 100.0% (10/10) | 1289.1 ms |
-| `C4` | Full Agent (FK pruning + few-shot + retries) | 90.0% (9/10) | 0.0% | 100.0% (10/10) | 954.7 ms |
+| `C1` | Baseline (full schema, no few-shot, 0 retries) | 90.0% (9/10) | 10.0% | 100.0% (10/10) | 1153.0 ms |
+| `C4` | Full Agent (FK pruning + few-shot + retries) | 90.0% (9/10) | 0.0% | 100.0% (10/10) | 948.5 ms |
 
 ## Known Limitations
 
