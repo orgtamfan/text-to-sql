@@ -2,7 +2,8 @@
 FR-6: Execution.
 
 Executes already-validated SQL against a read-only SQLite connection with a
-timeout, and captures results or error messages for the self-correction loop.
+cross-platform wall-clock timeout (via SQLite's `set_progress_handler`), and
+captures results or error messages for the self-correction loop.
 
 NFR Safety note: validator.py already enforces SELECT-only, but this module
 also opens the connection in SQLite's own read-only mode (uri=true,
@@ -12,11 +13,10 @@ requirement from section 8 of the PRD.
 """
 from __future__ import annotations
 
-import signal
 import sqlite3
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 class QueryTimeoutError(Exception):
@@ -34,68 +34,85 @@ class ExecutionResult:
 
 def _read_only_connection(db_path: str) -> sqlite3.Connection:
     # uri=True + mode=ro: SQLite itself refuses any write, independent of
-    # what SQL text got through. This is the actual safety boundary; the
-    # validator is a fast-fail / better-error-message layer in front of it.
-    uri = f"file:{db_path}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    return conn
+    # what SQL text got through. Path.resolve().as_uri() works reliably on
+    # both Windows and POSIX, including temp paths with spaces/backslashes.
+    resolved = Path(db_path).resolve()
+    if not resolved.exists():
+        raise sqlite3.OperationalError(f"Database file not found: {db_path}")
+    uri = f"{resolved.as_uri()}?mode=ro"
+    return sqlite3.connect(uri, uri=True)
 
 
-@contextmanager
-def _timeout(seconds: int):
-    """Wall-clock timeout for the query using SIGALRM on Unix; no-op on Windows."""
-    if not hasattr(signal, "SIGALRM"):
-        yield
-        return
-
-    def _handler(signum, frame):
-        raise QueryTimeoutError(f"Query exceeded {seconds}s timeout")
-
-    old_handler = signal.signal(signal.SIGALRM, _handler)
-    signal.alarm(seconds)
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, old_handler)
-
-
-def execute_sql(sql: str, db_path: str, timeout_seconds: int = 10) -> ExecutionResult:
+def execute_sql(sql: str, db_path: str, timeout_seconds: float = 10) -> ExecutionResult:
     start = time.monotonic()
+    deadline = start + timeout_seconds
+    timed_out = False
+    conn: sqlite3.Connection | None = None
+    cur: sqlite3.Cursor | None = None
+
+    def _progress_handler() -> int:
+        nonlocal timed_out
+        if time.monotonic() >= deadline:
+            timed_out = True
+            return 1  # Non-zero aborts the running SQLite VM query
+        return 0
+
     try:
-        with _timeout(timeout_seconds):
-            conn = _read_only_connection(db_path)
-            try:
-                cur = conn.cursor()
-                cur.execute(sql)
-                columns = [d[0] for d in cur.description] if cur.description else []
-                rows = cur.fetchall()
-                elapsed = time.monotonic() - start
-                return ExecutionResult(
-                    success=True, columns=columns, rows=rows, elapsed_seconds=elapsed
-                )
-            finally:
-                conn.close()
-    except QueryTimeoutError as e:
-        return ExecutionResult(success=False, error=str(e), elapsed_seconds=time.monotonic() - start)
+        conn = _read_only_connection(db_path)
+        # Check every 1000 SQLite virtual-machine steps (~sub-millisecond overhead).
+        conn.set_progress_handler(_progress_handler, 1000)
+        cur = conn.cursor()
+        cur.execute(sql)
+        columns = [d[0] for d in cur.description] if cur.description else []
+        rows = cur.fetchall()
+        elapsed = time.monotonic() - start
+        return ExecutionResult(
+            success=True, columns=columns, rows=rows, elapsed_seconds=elapsed
+        )
     except sqlite3.Error as e:
-        # sqlite3.OperationalError covers both real syntax errors that slipped
-        # past sqlglot AND "attempt to write a readonly database" if validation
-        # were ever bypassed -- both are useful signals to feed back to the LLM.
-        return ExecutionResult(success=False, error=str(e), elapsed_seconds=time.monotonic() - start)
+        elapsed = time.monotonic() - start
+        if timed_out:
+            return ExecutionResult(
+                success=False,
+                error=f"Query exceeded {timeout_seconds}s timeout",
+                elapsed_seconds=elapsed,
+            )
+        return ExecutionResult(
+            success=False, error=str(e), elapsed_seconds=elapsed
+        )
     except Exception as e:
-        return ExecutionResult(success=False, error=f"Unexpected error: {e}", elapsed_seconds=time.monotonic() - start)
+        return ExecutionResult(
+            success=False,
+            error=f"Unexpected error: {e}",
+            elapsed_seconds=time.monotonic() - start,
+        )
+    finally:
+        if cur is not None:
+            try:
+                cur.close()
+            except sqlite3.Error:
+                pass
+        if conn is not None:
+            try:
+                conn.set_progress_handler(None, 0)
+            except sqlite3.Error:
+                pass
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
 
 
 if __name__ == "__main__":
     print("-- valid SELECT --")
-    r = execute_sql("SELECT Name FROM Artist LIMIT 3", "data/chinook.sqlite")
-    print(r)
+    print(execute_sql("SELECT Name FROM Artist LIMIT 3", "data/chinook.sqlite"))
 
-    print("\n-- write attempt against read-only connection (should fail even though it's a single statement) --")
-    r = execute_sql("DELETE FROM Artist WHERE ArtistId = 1", "data/chinook.sqlite")
-    print(r)
+    print("\n-- write attempt against read-only connection --")
+    print(execute_sql("DELETE FROM Artist WHERE ArtistId = 1", "data/chinook.sqlite"))
 
-    print("\n-- bad column (should surface sqlite's own error message) --")
-    r = execute_sql("SELECT NotAColumn FROM Artist LIMIT 3", "data/chinook.sqlite")
-    print(r)
+    print("\n-- bad column --")
+    print(execute_sql("SELECT NotAColumn FROM Artist LIMIT 3", "data/chinook.sqlite"))
+
+    print("\n-- timeout test (recursive CTE) --")
+    heavy = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 100000000) SELECT COUNT(*) FROM cnt"
+    print(execute_sql(heavy, "data/chinook.sqlite", timeout_seconds=0.1))
