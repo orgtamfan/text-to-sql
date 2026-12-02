@@ -1,0 +1,3 @@
+config_name,total_questions,correct_count,execution_accuracy,error_count,error_rate,initially_failed,recovered_count,self_correction_recovery_rate,avg_latency_ms,unsafe_blocked,unsafe_total,unsafe_blocking_rate
+C1,10,9,0.9,1,0.1,1,0,0.0,1289.1,10,10,1.0
+C4,10,9,0.9,0,0.0,0,0,,954.7,10,10,1.0
