@@ -82,6 +82,8 @@ python agent.py "What are the top 5 best-selling genres by total quantity of tra
 streamlit run app.py
 ```
 
+This capture shows a live local Ollama run against the bundled Chinook database.
+
 ![Text-to-SQL Agent demo](./docs/demo.gif)
 
 ### 3. Automated Tests
